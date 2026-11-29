@@ -5,6 +5,13 @@
 ### Improvements
 - Added strict local release, exact publication, and Go module proxy deployment targets.
 
+## [v0.21.0] - 2026-11-28
+
+- feat: add reusable base36 share codes
+- docs: align agent testing and governance guidance with policy
+- docs: modularize agent policies and scope STE compliance
+- chore: ignore root scratch directory
+
 ## [v0.20.0] - 2026-11-19
 
 - feat(billing): add per-transaction checkout URL to Paddle client
