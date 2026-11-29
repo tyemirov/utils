@@ -30,7 +30,7 @@ and one release process.
 | Create a pointer to a floating-point value | [Pointers](pointers/pointers.go) | `github.com/tyemirov/utils/pointers` |
 | Read required environment values or expand references | [System](system/env.go) | `github.com/tyemirov/utils/system` |
 | Normalize text or create camelCase identifiers | [Text](text/text.go) | `github.com/tyemirov/utils/text` |
-| Generate and validate eight-character share codes | [Share codes](sharecode/code.go) | `github.com/tyemirov/utils/sharecode` |
+| Generate and check the syntax of eight-character base36 access tokens | [Access tokens](accesstoken/token.go) | `github.com/tyemirov/utils/accesstoken` |
 | Find the existing one-shot page API | [JSEval](jseval/jseval.go) | `github.com/tyemirov/utils/jseval` |
 
 For new browser integrations, start with [browsertransport](browsertransport/README.md).

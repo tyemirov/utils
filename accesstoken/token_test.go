@@ -1,4 +1,4 @@
-package sharecode
+package accesstoken
 
 import (
 	"bytes"
