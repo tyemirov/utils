@@ -5,6 +5,10 @@
 ### Improvements
 - Added strict local release, exact publication, and Go module proxy deployment targets.
 
+## [v0.22.0] - 2026-11-28
+
+- refactor!: name the token package accesstoken
+
 ## [v0.21.0] - 2026-11-28
 
 - feat: add reusable base36 share codes
