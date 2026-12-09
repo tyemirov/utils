@@ -96,6 +96,10 @@ Give each term one meaning. Use the same term for the same concept in all docume
 - `test double`: A substitute for a dependency during a test.
 - `test pyramid`: A strategy with many fast unit tests, fewer integration tests, and a small number of end-to-end tests.
 - `test shim`: A test-scoped patch or wrapper that redirects a dependency call.
+- `modal editor`: A modal that creates or changes application data.
+- `interface style`: The visual and navigation approach of an application or screen: `native` or `artistic`.
+- `navigation chrome`: The bars, toolbars, and controls that surround screen content and let the user move between screens.
+- `MPR Lab governance block`: The root `AGENTS.md` text between the `<!-- BEGIN MPRLAB-GOVERNANCE -->` and `<!-- END MPRLAB-GOVERNANCE -->` markers. The normalizer replaces this text.
 
 ## Repository Technical Nouns
 
