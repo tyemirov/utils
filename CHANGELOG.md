@@ -5,6 +5,12 @@
 ### Improvements
 - Added strict local release, exact publication, and Go module proxy deployment targets.
 
+## [v0.23.0] - 2026-12-10
+
+- docs(policy): add the database and release versioning requirements
+- feat(scheduler)!: run due jobs in parallel
+- docs: require PR stacking and expand the glossary
+
 ## [v0.22.0] - 2026-11-28
 
 - refactor!: name the token package accesstoken
