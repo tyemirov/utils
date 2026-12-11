@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 )
@@ -267,6 +268,11 @@ func (clock fixedClock) Now() time.Time {
 
 func newTestWorker(t *testing.T, repo Repository, dispatcher Dispatcher, now time.Time) *Worker {
 	t.Helper()
+	return newParallelTestWorker(t, repo, dispatcher, now, 1)
+}
+
+func newParallelTestWorker(t *testing.T, repo Repository, dispatcher Dispatcher, now time.Time, concurrency int) *Worker {
+	t.Helper()
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{}))
 	worker, err := NewWorker(Config{
@@ -275,6 +281,7 @@ func newTestWorker(t *testing.T, repo Repository, dispatcher Dispatcher, now tim
 		Logger:        logger,
 		Interval:      time.Second,
 		MaxRetries:    5,
+		Concurrency:   concurrency,
 		SuccessStatus: "sent",
 		FailureStatus: "failed",
 		Clock:         fixedClock{now: now},
@@ -310,13 +317,14 @@ func TestNewWorkerValidation(t *testing.T) {
 		name string
 		cfg  Config
 	}{
-		{"nil repository", Config{Repository: nil, Dispatcher: dispatcher, Logger: logger, Interval: time.Second, MaxRetries: 1, SuccessStatus: "s", FailureStatus: "f"}},
-		{"nil dispatcher", Config{Repository: repo, Dispatcher: nil, Logger: logger, Interval: time.Second, MaxRetries: 1, SuccessStatus: "s", FailureStatus: "f"}},
-		{"nil logger", Config{Repository: repo, Dispatcher: dispatcher, Logger: nil, Interval: time.Second, MaxRetries: 1, SuccessStatus: "s", FailureStatus: "f"}},
-		{"zero interval", Config{Repository: repo, Dispatcher: dispatcher, Logger: logger, Interval: 0, MaxRetries: 1, SuccessStatus: "s", FailureStatus: "f"}},
-		{"zero max retries", Config{Repository: repo, Dispatcher: dispatcher, Logger: logger, Interval: time.Second, MaxRetries: 0, SuccessStatus: "s", FailureStatus: "f"}},
-		{"empty success status", Config{Repository: repo, Dispatcher: dispatcher, Logger: logger, Interval: time.Second, MaxRetries: 1, SuccessStatus: "", FailureStatus: "f"}},
-		{"empty failure status", Config{Repository: repo, Dispatcher: dispatcher, Logger: logger, Interval: time.Second, MaxRetries: 1, SuccessStatus: "s", FailureStatus: ""}},
+		{"nil repository", Config{Repository: nil, Dispatcher: dispatcher, Logger: logger, Interval: time.Second, MaxRetries: 1, Concurrency: 1, SuccessStatus: "s", FailureStatus: "f"}},
+		{"nil dispatcher", Config{Repository: repo, Dispatcher: nil, Logger: logger, Interval: time.Second, MaxRetries: 1, Concurrency: 1, SuccessStatus: "s", FailureStatus: "f"}},
+		{"nil logger", Config{Repository: repo, Dispatcher: dispatcher, Logger: nil, Interval: time.Second, MaxRetries: 1, Concurrency: 1, SuccessStatus: "s", FailureStatus: "f"}},
+		{"zero interval", Config{Repository: repo, Dispatcher: dispatcher, Logger: logger, Interval: 0, MaxRetries: 1, Concurrency: 1, SuccessStatus: "s", FailureStatus: "f"}},
+		{"zero max retries", Config{Repository: repo, Dispatcher: dispatcher, Logger: logger, Interval: time.Second, MaxRetries: 0, Concurrency: 1, SuccessStatus: "s", FailureStatus: "f"}},
+		{"empty success status", Config{Repository: repo, Dispatcher: dispatcher, Logger: logger, Interval: time.Second, MaxRetries: 1, Concurrency: 1, SuccessStatus: "", FailureStatus: "f"}},
+		{"empty failure status", Config{Repository: repo, Dispatcher: dispatcher, Logger: logger, Interval: time.Second, MaxRetries: 1, Concurrency: 1, SuccessStatus: "s", FailureStatus: ""}},
+		{"zero concurrency", Config{Repository: repo, Dispatcher: dispatcher, Logger: logger, Interval: time.Second, MaxRetries: 1, Concurrency: 0, SuccessStatus: "s", FailureStatus: "f"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -339,6 +347,7 @@ func TestNewWorkerDefaultClock(t *testing.T) {
 		Logger:        logger,
 		Interval:      time.Second,
 		MaxRetries:    1,
+		Concurrency:   1,
 		SuccessStatus: "sent",
 		FailureStatus: "failed",
 	})
@@ -406,28 +415,31 @@ func TestRunCyclePendingJobsError(t *testing.T) {
 	}
 }
 
-type cancellingFakeDispatcher struct {
-	cancel context.CancelFunc
-	calls  []Job
+// cancellingClaimRepository cancels the scan context when it claims a job.
+type cancellingClaimRepository struct {
+	fakeRepository
+	cancel      context.CancelFunc
+	claimedJobs []Job
 }
 
-func (dispatcher *cancellingFakeDispatcher) Attempt(_ context.Context, job Job) (DispatchResult, error) {
-	dispatcher.calls = append(dispatcher.calls, job)
-	dispatcher.cancel()
-	return DispatchResult{}, nil
+func (repo *cancellingClaimRepository) ClaimJobForAttempt(_ context.Context, job Job, _ time.Time) (bool, error) {
+	repo.claimedJobs = append(repo.claimedJobs, job)
+	repo.cancel()
+	return true, nil
 }
 
 func TestRunCycleContextCancelledMidLoop(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	repo := &fakeRepository{
-		jobs: []Job{{ID: "job-1"}, {ID: "job-2"}},
+	repo := &cancellingClaimRepository{
+		fakeRepository: fakeRepository{jobs: []Job{{ID: "job-1"}, {ID: "job-2"}}},
+		cancel:         cancel,
 	}
-	dispatcher := &cancellingFakeDispatcher{cancel: cancel}
-	worker := newTestWorker(t, repo, dispatcher, time.Now().UTC())
+	dispatcher := &fakeDispatcher{}
+	worker := newParallelTestWorker(t, repo, dispatcher, time.Now().UTC(), 2)
 	worker.RunOnce(ctx)
 
-	if len(dispatcher.calls) != 1 {
-		t.Fatalf("expected only one dispatch before cancel, got %d", len(dispatcher.calls))
+	if len(repo.claimedJobs) != 1 || len(dispatcher.calls) != 1 {
+		t.Fatalf("expected one claim and one dispatch before cancel, got %d and %d", len(repo.claimedJobs), len(dispatcher.calls))
 	}
 }
 
@@ -538,5 +550,171 @@ func TestRunTickerFires(t *testing.T) {
 
 	if len(dispatcher.calls) == 0 {
 		t.Fatal("expected at least one dispatch from ticker")
+	}
+}
+
+// queueRepository holds pending jobs until their attempt result is applied.
+// It is safe for parallel attempts.
+type queueRepository struct {
+	lock    sync.Mutex
+	jobs    []Job
+	applied []string
+}
+
+func (repo *queueRepository) PendingJobs(_ context.Context, _ int, _ time.Time) ([]Job, error) {
+	repo.lock.Lock()
+	defer repo.lock.Unlock()
+	return append([]Job(nil), repo.jobs...), nil
+}
+
+func (repo *queueRepository) ApplyAttemptResult(_ context.Context, job Job, _ AttemptUpdate) error {
+	repo.lock.Lock()
+	defer repo.lock.Unlock()
+	for index, pending := range repo.jobs {
+		if pending.ID == job.ID {
+			repo.jobs = append(repo.jobs[:index], repo.jobs[index+1:]...)
+			break
+		}
+	}
+	repo.applied = append(repo.applied, job.ID)
+	return nil
+}
+
+func (repo *queueRepository) appliedJobs() []string {
+	repo.lock.Lock()
+	defer repo.lock.Unlock()
+	return append([]string(nil), repo.applied...)
+}
+
+// gatedDispatcher reports each attempt on started and holds it until gate
+// closes.
+type gatedDispatcher struct {
+	gate    chan struct{}
+	started chan string
+}
+
+func newGatedDispatcher() *gatedDispatcher {
+	return &gatedDispatcher{gate: make(chan struct{}), started: make(chan string, 16)}
+}
+
+func (dispatcher *gatedDispatcher) Attempt(_ context.Context, job Job) (DispatchResult, error) {
+	dispatcher.started <- job.ID
+	<-dispatcher.gate
+	return DispatchResult{}, nil
+}
+
+func (dispatcher *gatedDispatcher) awaitStarts(t *testing.T, count int) []string {
+	t.Helper()
+	var started []string
+	for len(started) < count {
+		select {
+		case jobID := <-dispatcher.started:
+			started = append(started, jobID)
+		case <-time.After(2 * time.Second):
+			t.Fatalf("expected %d running attempts, got %v", count, started)
+		}
+	}
+	return started
+}
+
+func TestWorkerRunsAttemptsInParallel(t *testing.T) {
+	repo := &queueRepository{jobs: []Job{{ID: "job-1"}, {ID: "job-2"}, {ID: "job-3"}}}
+	dispatcher := newGatedDispatcher()
+	worker := newParallelTestWorker(t, repo, dispatcher, time.Now().UTC(), 3)
+
+	done := make(chan struct{})
+	go func() {
+		worker.RunOnce(context.Background())
+		close(done)
+	}()
+	// Each attempt waits for the gate, so all three run at the same time.
+	dispatcher.awaitStarts(t, 3)
+	close(dispatcher.gate)
+	<-done
+
+	if applied := repo.appliedJobs(); len(applied) != 3 {
+		t.Fatalf("expected three applied attempts, got %v", applied)
+	}
+}
+
+func TestWorkerLimitsRunningAttempts(t *testing.T) {
+	repo := &queueRepository{jobs: []Job{{ID: "job-1"}, {ID: "job-2"}, {ID: "job-3"}, {ID: "job-4"}}}
+	dispatcher := newGatedDispatcher()
+	worker := newParallelTestWorker(t, repo, dispatcher, time.Now().UTC(), 2)
+
+	worker.runCycle(context.Background())
+	started := dispatcher.awaitStarts(t, 2)
+	if worker.isRunning("job-3") || worker.isRunning("job-4") {
+		t.Fatalf("expected the scan to stop at two running attempts, started %v", started)
+	}
+	close(dispatcher.gate)
+	worker.running.Wait()
+
+	worker.RunOnce(context.Background())
+	if applied := repo.appliedJobs(); len(applied) != 4 {
+		t.Fatalf("expected the next scan to run the remaining jobs, got %v", applied)
+	}
+}
+
+func TestWorkerSkipsJobWithRunningAttempt(t *testing.T) {
+	repo := &queueRepository{jobs: []Job{{ID: "job-1"}}}
+	dispatcher := newGatedDispatcher()
+	worker := newParallelTestWorker(t, repo, dispatcher, time.Now().UTC(), 2)
+
+	worker.runCycle(context.Background())
+	dispatcher.awaitStarts(t, 1)
+	worker.runCycle(context.Background())
+	close(dispatcher.gate)
+	worker.running.Wait()
+
+	if applied := repo.appliedJobs(); len(applied) != 1 {
+		t.Fatalf("expected one attempt while the job was running, got %v", applied)
+	}
+	if extra := len(dispatcher.started); extra != 0 {
+		t.Fatalf("expected no second attempt, got %d", extra)
+	}
+}
+
+func TestWorkerReleasesSlotWhenClaimIsLost(t *testing.T) {
+	repo := &fakeClaimingRepository{
+		fakeRepository: fakeRepository{jobs: []Job{{ID: "job-lost"}, {ID: "job-claimed"}}},
+		claimResults:   []bool{false, true},
+	}
+	dispatcher := &fakeDispatcher{}
+	worker := newTestWorker(t, repo, dispatcher, time.Now().UTC())
+	worker.RunOnce(context.Background())
+
+	if len(dispatcher.calls) != 1 || dispatcher.calls[0].ID != "job-claimed" {
+		t.Fatalf("expected the claimed job to use the released slot, got %v", dispatcher.calls)
+	}
+}
+
+func TestRunWaitsForRunningAttemptsOnCancel(t *testing.T) {
+	repo := &queueRepository{jobs: []Job{{ID: "job-running"}}}
+	dispatcher := newGatedDispatcher()
+	worker := newParallelTestWorker(t, repo, dispatcher, time.Now().UTC(), 2)
+	worker.interval = 10 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		worker.Run(ctx)
+		close(done)
+	}()
+	dispatcher.awaitStarts(t, 1)
+	cancel()
+	select {
+	case <-done:
+		t.Fatal("Run returned while an attempt was running")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(dispatcher.gate)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not return after the running attempt finished")
+	}
+	if applied := repo.appliedJobs(); len(applied) != 1 {
+		t.Fatalf("expected the running attempt to record its result, got %v", applied)
 	}
 }

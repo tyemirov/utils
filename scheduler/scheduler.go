@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 )
 
@@ -56,11 +57,13 @@ type Clock interface {
 
 // Config contains all inputs required to construct a Worker.
 type Config struct {
-	Repository    Repository
-	Dispatcher    Dispatcher
-	Logger        *slog.Logger
-	Interval      time.Duration
-	MaxRetries    int
+	Repository Repository
+	Dispatcher Dispatcher
+	Logger     *slog.Logger
+	Interval   time.Duration
+	MaxRetries int
+	// Concurrency is the maximum number of attempts that run at the same time.
+	Concurrency   int
 	SuccessStatus string
 	FailureStatus string
 	Clock         Clock
@@ -73,15 +76,24 @@ func (systemClock) Now() time.Time {
 }
 
 // Worker orchestrates scheduled retries with exponential backoff and contextual logging.
+// It runs up to Config.Concurrency attempts at the same time.
 type Worker struct {
 	repository    Repository
 	dispatcher    Dispatcher
 	logger        *slog.Logger
 	interval      time.Duration
 	maxRetries    int
+	concurrency   int
 	successStatus string
 	failureStatus string
 	clock         Clock
+
+	// slots holds one value for each running attempt.
+	slots   chan struct{}
+	running sync.WaitGroup
+	// inFlight holds the IDs of the jobs whose attempts are running.
+	inFlightLock sync.Mutex
+	inFlight     map[string]struct{}
 }
 
 const maxBackoffShift = 20
@@ -99,6 +111,9 @@ func NewWorker(cfg Config) (*Worker, error) {
 	if cfg.MaxRetries <= 0 {
 		return nil, fmt.Errorf("%w: max retries must be positive", errInvalidConfig)
 	}
+	if cfg.Concurrency <= 0 {
+		return nil, fmt.Errorf("%w: concurrency must be positive", errInvalidConfig)
+	}
 	if cfg.SuccessStatus == "" || cfg.FailureStatus == "" {
 		return nil, fmt.Errorf("%w: success and failure statuses are required", errInvalidConfig)
 	}
@@ -112,21 +127,28 @@ func NewWorker(cfg Config) (*Worker, error) {
 		logger:        cfg.Logger,
 		interval:      cfg.Interval,
 		maxRetries:    cfg.MaxRetries,
+		concurrency:   cfg.Concurrency,
 		successStatus: cfg.SuccessStatus,
 		failureStatus: cfg.FailureStatus,
 		clock:         clock,
+		slots:         make(chan struct{}, cfg.Concurrency),
+		inFlight:      map[string]struct{}{},
 	}, nil
 }
 
 // Run executes the retry loop until the provided context is canceled.
+// Each scan starts due jobs while a slot is free. A job stays out of later
+// scans while its attempt runs. After cancellation, Run starts no attempt and
+// returns when the running attempts finish.
 func (worker *Worker) Run(ctx context.Context) {
 	ticker := time.NewTicker(worker.interval)
 	defer ticker.Stop()
 
-	worker.logger.Info("scheduler_worker_started", "interval", worker.interval, "max_retries", worker.maxRetries)
+	worker.logger.Info("scheduler_worker_started", "interval", worker.interval, "max_retries", worker.maxRetries, "concurrency", worker.concurrency)
 	for {
 		select {
 		case <-ctx.Done():
+			worker.running.Wait()
 			worker.logger.Info("scheduler_worker_stopped")
 			return
 		case <-ticker.C:
@@ -135,9 +157,11 @@ func (worker *Worker) Run(ctx context.Context) {
 	}
 }
 
-// RunOnce executes a single scheduler cycle. This is primarily used in tests.
+// RunOnce executes a single scheduler cycle and waits until each attempt that
+// it started finishes.
 func (worker *Worker) RunOnce(ctx context.Context) {
 	worker.runCycle(ctx)
+	worker.running.Wait()
 }
 
 func (worker *Worker) runCycle(ctx context.Context) {
@@ -156,14 +180,45 @@ func (worker *Worker) runCycle(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if !worker.shouldAttempt(job, now) {
+		if !worker.shouldAttempt(job, now) || worker.isRunning(job.ID) {
 			continue
+		}
+		select {
+		case worker.slots <- struct{}{}:
+		default:
+			// Every slot is busy. The next scan starts the remaining jobs.
+			return
 		}
 		if !worker.claimJob(ctx, job, now) {
+			<-worker.slots
 			continue
 		}
-		worker.executeJob(ctx, job, now)
+		worker.startJob(ctx, job, now)
 	}
+}
+
+// startJob runs the attempt of a claimed job in its own goroutine. The job
+// holds a slot until the attempt finishes.
+func (worker *Worker) startJob(ctx context.Context, job Job, now time.Time) {
+	worker.inFlightLock.Lock()
+	worker.inFlight[job.ID] = struct{}{}
+	worker.inFlightLock.Unlock()
+	worker.running.Add(1)
+	go func() {
+		defer worker.running.Done()
+		worker.executeJob(ctx, job, now)
+		worker.inFlightLock.Lock()
+		delete(worker.inFlight, job.ID)
+		worker.inFlightLock.Unlock()
+		<-worker.slots
+	}()
+}
+
+func (worker *Worker) isRunning(jobID string) bool {
+	worker.inFlightLock.Lock()
+	defer worker.inFlightLock.Unlock()
+	_, running := worker.inFlight[jobID]
+	return running
 }
 
 func (worker *Worker) shouldAttempt(job Job, now time.Time) bool {
