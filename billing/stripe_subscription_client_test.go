@@ -21,16 +21,21 @@ const (
 	stripeOpenSessionFixture  = `{"id":"cs_test_one","url":"https://checkout.stripe.com/c/pay/cs_test_one","mode":"subscription","status":"open","payment_status":"unpaid","customer":null,"subscription":null,"metadata":{"app_user":"user-one"},"expires_at":1798000000}`
 	stripeInvoiceFixture      = `{"id":"in_two","customer":"cus_one","currency":"usd","amount_paid":499,"created":1797000000,
  "parent":{"type":"subscription_details","subscription_details":{"subscription":"sub_one"}},
- "lines":{"has_more":false,"data":[{"id":"il_one","amount":499,"quantity":1,"period":{"start":1797000000,"end":1799678400},"pricing":{"type":"price_details","price_details":{"price":"price_one","product":"prod_one"}}}]},
+ "lines":{"has_more":false,"data":[{"id":"il_one","parent":{"type":"subscription_item_details"},"amount":499,"quantity":1,"period":{"start":1797000000,"end":1799678400},"pricing":{"type":"price_details","price_details":{"price":"price_one","product":"prod_one"}}}]},
  "payments":{"has_more":false,"data":[
   {"id":"inpay_canceled","status":"canceled","amount_paid":null,"payment":{"type":"payment_intent","payment_intent":"pi_canceled"}},
   {"id":"inpay_paid","status":"paid","amount_paid":499,"payment":{"type":"payment_intent","payment_intent":"pi_two"}}]}}`
 	stripeInvoiceListPath   = "/v1/invoices"
+	stripeInvoiceLinesPath  = "/v1/invoices/in_two/lines"
 	stripePaymentIntentPath = "/v1/payment_intents/pi_two"
 	stripeDisputeListPath   = "/v1/disputes"
 )
 
-// stripeRoutes maps "METHOD path" to a fixed response body.
+// stripeCoveredAt is inside the service period of stripeInvoiceFixture.
+var stripeCoveredAt = time.Unix(1798000000, 0)
+
+// stripeRoutes maps "METHOD path" to a fixed response body. A later page uses
+// "METHOD path?starting_after=cursor".
 type stripeRoutes map[string]string
 
 func newStripeSubscriptionFixture(t *testing.T, routes stripeRoutes, observe func(*http.Request)) *billing.StripeSubscriptionClient {
@@ -48,7 +53,11 @@ func newStripeSubscriptionFixture(t *testing.T, routes stripeRoutes, observe fun
 		if observe != nil {
 			observe(request)
 		}
-		body, exists := routes[request.Method+" "+request.URL.Path]
+		route := request.Method + " " + request.URL.Path
+		if cursor := request.URL.Query().Get("starting_after"); cursor != "" {
+			route += "?starting_after=" + cursor
+		}
+		body, exists := routes[route]
 		if !exists {
 			writer.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(writer, `{"error":{"code":"resource_missing","message":"No such resource"}}`)
@@ -193,6 +202,23 @@ func TestStripeSubscriptionClientDoesNotRepeatUncertainCheckoutCreation(t *testi
 	}
 }
 
+func TestStripeSubscriptionClientReportsConcurrentCheckoutCreationAsTransient(t *testing.T) {
+	var calls atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		writer.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(writer, `{"error":{"code":"idempotency_key_in_use","message":"Another request uses this key"}}`)
+	}))
+	defer server.Close()
+	client, err := billing.NewStripeSubscriptionClient("sandbox", stripeSubscriptionTestKey, server.URL, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = client.CreateCheckoutSession(t.Context(), validStripeSubscriptionCheckout()); !errors.Is(err, billing.ErrStripeAPITransient) || calls.Load() != 1 {
+		t.Fatalf("calls=%d error=%v", calls.Load(), err)
+	}
+}
+
 func TestStripeSubscriptionClientReadsAndExpiresCheckout(t *testing.T) {
 	client := newStripeSubscriptionFixture(t, stripeRoutes{
 		"GET /v1/checkout/sessions/cs_test_done":         `{"id":"cs_test_done","url":null,"mode":"subscription","status":"complete","payment_status":"paid","customer":"cus_one","subscription":"sub_one","metadata":{},"expires_at":1798000000}`,
@@ -262,11 +288,11 @@ func TestStripeSubscriptionClientReadsLatestPaidInvoice(t *testing.T) {
 			invoiceQuery = request.URL.Query()
 		}
 	})
-	invoice, err := client.GetLatestPaidInvoice(t.Context(), stripeSubscriptionTestID)
+	invoice, err := client.GetLatestPaidInvoice(t.Context(), stripeSubscriptionTestID, stripeCoveredAt)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if invoiceQuery.Get("subscription") != "sub_one" || invoiceQuery.Get("status") != "paid" || invoiceQuery.Get("limit") != "1" || invoiceQuery.Get("expand[]") != "data.payments" {
+	if invoiceQuery.Get("subscription") != "sub_one" || invoiceQuery.Get("status") != "paid" || invoiceQuery.Get("limit") != "10" || invoiceQuery.Get("expand[]") != "data.payments" {
 		t.Errorf("query=%v", invoiceQuery)
 	}
 	want := billing.StripePaidInvoice{
@@ -276,6 +302,96 @@ func TestStripeSubscriptionClientReadsLatestPaidInvoice(t *testing.T) {
 	}
 	if !reflect.DeepEqual(invoice, want) {
 		t.Fatalf("invoice=%+v", invoice)
+	}
+}
+
+// stripeInvoiceWithLines is a paid invoice of the test subscription that has
+// no payments, so reading it as evidence fails.
+func stripeInvoiceWithLines(invoiceID, lines string) string {
+	return `{"id":"` + invoiceID + `","amount_paid":100,"parent":{"subscription_details":{"subscription":"sub_one"}},"lines":{"data":[` + lines + `]}}`
+}
+
+func TestStripeSubscriptionClientSkipsNewerInvoiceWithoutCoveringSubscriptionLine(t *testing.T) {
+	for name, line := range map[string]string{
+		"no lines":               "",
+		"one-off invoice item":   `{"id":"il_new","parent":{"type":"invoice_item_details"},"amount":100,"period":{"start":1797000000,"end":1799678400}}`,
+		"earlier usage period":   `{"id":"il_new","parent":{"type":"subscription_item_details"},"amount":100,"period":{"start":1794000000,"end":1797000000}}`,
+		"later service period":   `{"id":"il_new","parent":{"type":"subscription_item_details"},"amount":100,"period":{"start":1799678400,"end":1802000000}}`,
+		"credit for unused time": `{"id":"il_new","parent":{"type":"subscription_item_details"},"amount":-100,"period":{"start":1797900000,"end":1799678400}}`,
+	} {
+		newer := stripeInvoiceWithLines("in_new", line)
+		paidIntent := `{"id":"pi_two","status":"succeeded","latest_charge":{"id":"ch_two","amount_refunded":0,"disputed":false}}`
+		for page, routes := range map[string]stripeRoutes{
+			"same page": {
+				"GET " + stripeInvoiceListPath:   `{"data":[` + newer + `,` + stripeInvoiceFixture + `]}`,
+				"GET " + stripePaymentIntentPath: paidIntent},
+			"next page": {
+				"GET " + stripeInvoiceListPath:                            `{"has_more":true,"data":[` + newer + `]}`,
+				"GET " + stripeInvoiceListPath + "?starting_after=in_new": `{"data":[` + stripeInvoiceFixture + `]}`,
+				"GET " + stripePaymentIntentPath:                          paidIntent},
+		} {
+			t.Run(name+" on "+page, func(t *testing.T) {
+				client := newStripeSubscriptionFixture(t, routes, nil)
+				if invoice, err := client.GetLatestPaidInvoice(t.Context(), stripeSubscriptionTestID, stripeCoveredAt); err != nil || invoice.ID != "in_two" {
+					t.Fatalf("invoice=%+v error=%v", invoice, err)
+				}
+			})
+		}
+	}
+}
+
+func TestStripeSubscriptionClientSelectsNewestCoveringInvoice(t *testing.T) {
+	proration := `{"id":"in_upgrade","amount_paid":0,"parent":{"subscription_details":{"subscription":"sub_one"}},"payments":{"data":[]},"lines":{"data":[
+ {"id":"il_debit","parent":{"type":"subscription_item_details","subscription_item_details":{"proration":true}},"amount":300,"period":{"start":1797900000,"end":1799678400}}]}}`
+	client := newStripeSubscriptionFixture(t, stripeRoutes{
+		"GET " + stripeInvoiceListPath: `{"data":[` + proration + `,` + stripeInvoiceFixture + `]}`,
+	}, nil)
+	if invoice, err := client.GetLatestPaidInvoice(t.Context(), stripeSubscriptionTestID, stripeCoveredAt); err != nil || invoice.ID != "in_upgrade" {
+		t.Fatalf("invoice=%+v error=%v", invoice, err)
+	}
+}
+
+func TestStripeSubscriptionClientMatchesPeriodBoundaries(t *testing.T) {
+	client := newStripeSubscriptionFixture(t, stripeRoutes{
+		"GET " + stripeInvoiceListPath:   `{"data":[` + stripeInvoiceFixture + `]}`,
+		"GET " + stripePaymentIntentPath: `{"id":"pi_two","status":"succeeded","latest_charge":{"id":"ch_two","amount_refunded":0,"disputed":false}}`,
+	}, nil)
+	for name, testCase := range map[string]struct {
+		coveredAt int64
+		want      error
+	}{
+		"before start": {1796999999, billing.ErrStripeAPIPaidInvoiceNotFound},
+		"start":        {1797000000, nil},
+		"end":          {1799678400, nil},
+		"after end":    {1799678401, billing.ErrStripeAPIPaidInvoiceNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if invoice, err := client.GetLatestPaidInvoice(t.Context(), stripeSubscriptionTestID, time.Unix(testCase.coveredAt, 0)); !errors.Is(err, testCase.want) {
+				t.Fatalf("invoice=%+v error=%v", invoice, err)
+			}
+		})
+	}
+}
+
+func TestStripeSubscriptionClientReadsRemainingInvoiceLines(t *testing.T) {
+	embedded := strings.Replace(stripeInvoiceFixture, `"lines":{"has_more":false,"data":[{"id":"il_one","parent":{"type":"subscription_item_details"}`,
+		`"lines":{"has_more":true,"data":[{"id":"il_one","parent":{"type":"invoice_item_details"}`, 1)
+	client := newStripeSubscriptionFixture(t, stripeRoutes{
+		"GET " + stripeInvoiceListPath:                             `{"data":[` + embedded + `]}`,
+		"GET " + stripeInvoiceLinesPath + "?starting_after=il_one": `{"has_more":true,"data":[{"id":"il_two","parent":{"type":"invoice_item_details"},"amount":2}]}`,
+		"GET " + stripeInvoiceLinesPath + "?starting_after=il_two": `{"has_more":false,"data":[{"id":"il_three","parent":{"type":"subscription_item_details"},"amount":3,"period":{"start":1797000000,"end":1799678400}}]}`,
+		"GET " + stripePaymentIntentPath:                           `{"id":"pi_two","status":"succeeded","latest_charge":{"id":"ch_two","amount_refunded":0,"disputed":false}}`,
+	}, nil)
+	invoice, err := client.GetLatestPaidInvoice(t.Context(), stripeSubscriptionTestID, stripeCoveredAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	amounts := []int64{}
+	for _, line := range invoice.Lines {
+		amounts = append(amounts, line.Amount)
+	}
+	if !reflect.DeepEqual(amounts, []int64{499, 2, 3}) {
+		t.Fatalf("line amounts=%v", amounts)
 	}
 }
 
@@ -289,7 +405,7 @@ func TestStripeSubscriptionClientRetainsRefundAndDisputeEvidence(t *testing.T) {
 			t.Error("unscoped dispute list")
 		}
 	})
-	invoice, err := client.GetLatestPaidInvoice(t.Context(), stripeSubscriptionTestID)
+	invoice, err := client.GetLatestPaidInvoice(t.Context(), stripeSubscriptionTestID, stripeCoveredAt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,9 +417,9 @@ func TestStripeSubscriptionClientRetainsRefundAndDisputeEvidence(t *testing.T) {
 
 func TestStripeSubscriptionClientRetainsZeroAmountInvoiceWithoutPayment(t *testing.T) {
 	client := newStripeSubscriptionFixture(t, stripeRoutes{
-		"GET " + stripeInvoiceListPath: `{"data":[{"id":"in_free","customer":"cus_one","currency":"usd","amount_paid":0,"created":1797000000,"parent":{"subscription_details":{"subscription":"sub_one"}},"lines":{"data":[]},"payments":{"data":[]}}]}`,
+		"GET " + stripeInvoiceListPath: `{"data":[{"id":"in_free","customer":"cus_one","currency":"usd","amount_paid":0,"created":1797000000,"parent":{"subscription_details":{"subscription":"sub_one"}},"lines":{"data":[{"id":"il_one","parent":{"type":"subscription_item_details"},"amount":0,"period":{"start":1797000000,"end":1799678400}}]},"payments":{"data":[]}}]}`,
 	}, nil)
-	invoice, err := client.GetLatestPaidInvoice(t.Context(), stripeSubscriptionTestID)
+	invoice, err := client.GetLatestPaidInvoice(t.Context(), stripeSubscriptionTestID, stripeCoveredAt)
 	if err != nil || invoice.AmountPaid != 0 || len(invoice.Payments) != 0 {
 		t.Fatalf("invoice=%+v error=%v", invoice, err)
 	}
@@ -311,10 +427,10 @@ func TestStripeSubscriptionClientRetainsZeroAmountInvoiceWithoutPayment(t *testi
 
 func TestStripeSubscriptionClientReportsMissingPaidInvoice(t *testing.T) {
 	client := newStripeSubscriptionFixture(t, stripeRoutes{"GET " + stripeInvoiceListPath: `{"data":[]}`}, nil)
-	if _, err := client.GetLatestPaidInvoice(t.Context(), stripeSubscriptionTestID); !errors.Is(err, billing.ErrStripeAPIPaidInvoiceNotFound) {
+	if _, err := client.GetLatestPaidInvoice(t.Context(), stripeSubscriptionTestID, stripeCoveredAt); !errors.Is(err, billing.ErrStripeAPIPaidInvoiceNotFound) {
 		t.Errorf("unpaid subscription error=%v", err)
 	}
-	if _, err := client.GetLatestPaidInvoice(t.Context(), " "); !errors.Is(err, billing.ErrStripeAPISubscriptionNotFound) {
+	if _, err := client.GetLatestPaidInvoice(t.Context(), " ", stripeCoveredAt); !errors.Is(err, billing.ErrStripeAPISubscriptionNotFound) {
 		t.Errorf("empty subscription error=%v", err)
 	}
 }
@@ -331,11 +447,20 @@ func TestStripeSubscriptionClientRejectsIncompletePaymentEvidence(t *testing.T) 
 	for name, routes := range map[string]stripeRoutes{
 		"another subscription": {"GET " + stripeInvoiceListPath: replace(`"subscription":"sub_one"`, `"subscription":"sub_other"`)},
 		"missing invoice ID":   {"GET " + stripeInvoiceListPath: replace(`"id":"in_two"`, `"id":""`)},
-		"truncated lines":      {"GET " + stripeInvoiceListPath: replace(`"lines":{"has_more":false`, `"lines":{"has_more":true`)},
-		"truncated payments":   {"GET " + stripeInvoiceListPath: replace(`"payments":{"has_more":false`, `"payments":{"has_more":true`)},
-		"unexpanded payments":  {"GET " + stripeInvoiceListPath: replace(`"payments":`, `"other":`)},
+		"empty invoice page":   {"GET " + stripeInvoiceListPath: `{"has_more":true,"data":[]}`},
+		"line without cursor":  {"GET " + stripeInvoiceListPath: replace(`"lines":{"has_more":false,"data":[{"id":"il_one"`, `"lines":{"has_more":true,"data":[{"id":""`)},
+		"empty line page": {
+			"GET " + stripeInvoiceListPath:                             replace(`"lines":{"has_more":false`, `"lines":{"has_more":true`),
+			"GET " + stripeInvoiceLinesPath + "?starting_after=il_one": `{"has_more":true,"data":[]}`},
+		"truncated payments":  {"GET " + stripeInvoiceListPath: replace(`"payments":{"has_more":false`, `"payments":{"has_more":true`)},
+		"unexpanded payments": {"GET " + stripeInvoiceListPath: replace(`"payments":`, `"other":`)},
 		"payment outside Stripe": {"GET " + stripeInvoiceListPath: replace(
 			`"payment":{"type":"payment_intent","payment_intent":"pi_two"}`, `"payment":{"type":"payment_record","payment_record":"pr_one"}`)},
+		"paid amount without payments":        {"GET " + stripeInvoiceListPath: `{"data":[{"id":"in_two","customer":"cus_one","currency":"usd","amount_paid":499,"created":1797000000,"parent":{"subscription_details":{"subscription":"sub_one"}},"lines":{"data":[{"id":"il_one","parent":{"type":"subscription_item_details"},"amount":499,"period":{"start":1797000000,"end":1799678400}}]},"payments":{"data":[]}}]}`},
+		"paid amount without settled payment": {"GET " + stripeInvoiceListPath: replace(`"status":"paid"`, `"status":"open"`)},
+		"paid amount above settled payments": {
+			"GET " + stripeInvoiceListPath:   replace(`"amount_paid":499,"created"`, `"amount_paid":999,"created"`),
+			"GET " + stripePaymentIntentPath: `{"id":"pi_two","status":"succeeded","latest_charge":{"id":"ch_two","amount_refunded":0,"disputed":false}}`},
 		"unsettled payment intent": {
 			"GET " + stripeInvoiceListPath:   `{"data":[` + stripeInvoiceFixture + `]}`,
 			"GET " + stripePaymentIntentPath: `{"id":"pi_two","status":"processing","latest_charge":{"id":"ch_two"}}`},
@@ -353,7 +478,7 @@ func TestStripeSubscriptionClientRejectsIncompletePaymentEvidence(t *testing.T) 
 	} {
 		t.Run(name, func(t *testing.T) {
 			client := newStripeSubscriptionFixture(t, routes, nil)
-			if invoice, err := client.GetLatestPaidInvoice(t.Context(), stripeSubscriptionTestID); !errors.Is(err, billing.ErrStripeAPIResponseInvalid) || invoice.ID != "" {
+			if invoice, err := client.GetLatestPaidInvoice(t.Context(), stripeSubscriptionTestID, stripeCoveredAt); !errors.Is(err, billing.ErrStripeAPIResponseInvalid) || invoice.ID != "" {
 				t.Fatalf("invoice=%+v error=%v", invoice, err)
 			}
 		})
@@ -362,15 +487,17 @@ func TestStripeSubscriptionClientRejectsIncompletePaymentEvidence(t *testing.T) 
 
 func TestStripeSubscriptionClientReturnsProviderFailures(t *testing.T) {
 	for name, routes := range map[string]stripeRoutes{
-		"invoice list":   {},
-		"payment intent": {"GET " + stripeInvoiceListPath: `{"data":[` + stripeInvoiceFixture + `]}`},
+		"invoice list":       {},
+		"later invoice page": {"GET " + stripeInvoiceListPath: `{"has_more":true,"data":[` + stripeInvoiceWithLines("in_other", "") + `]}`},
+		"later line page":    {"GET " + stripeInvoiceListPath: `{"data":[` + strings.Replace(stripeInvoiceFixture, `"lines":{"has_more":false`, `"lines":{"has_more":true`, 1) + `]}`},
+		"payment intent":     {"GET " + stripeInvoiceListPath: `{"data":[` + stripeInvoiceFixture + `]}`},
 		"dispute list": {
 			"GET " + stripeInvoiceListPath:   `{"data":[` + stripeInvoiceFixture + `]}`,
 			"GET " + stripePaymentIntentPath: `{"id":"pi_two","status":"succeeded","latest_charge":{"id":"ch_two","disputed":true}}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			client := newStripeSubscriptionFixture(t, routes, nil)
-			if invoice, err := client.GetLatestPaidInvoice(t.Context(), stripeSubscriptionTestID); !errors.Is(err, billing.ErrStripeAPIRequestFailed) || invoice.ID != "" {
+			if invoice, err := client.GetLatestPaidInvoice(t.Context(), stripeSubscriptionTestID, stripeCoveredAt); !errors.Is(err, billing.ErrStripeAPIRequestFailed) || invoice.ID != "" {
 				t.Fatalf("invoice=%+v error=%v", invoice, err)
 			}
 		})

@@ -518,7 +518,8 @@ func parseStripeAPIError(statusCode int, path string, body []byte) error {
 	if statusCode == http.StatusTooManyRequests {
 		return wrapStripeTransientError(errors.Join(requestErr, ErrStripeAPIRateLimited))
 	}
-	if statusCode >= http.StatusInternalServerError && statusCode < 600 {
+	// Stripe returns a conflict while another request holds the object or idempotency key.
+	if statusCode == http.StatusConflict || (statusCode >= http.StatusInternalServerError && statusCode < 600) {
 		return wrapStripeTransientError(requestErr)
 	}
 	if statusCode == http.StatusNotFound {

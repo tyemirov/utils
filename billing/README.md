@@ -108,15 +108,21 @@ Call `CreateCheckoutSession` to create a hosted checkout, then redirect the cust
 The client sends the metadata to both the session and its subscription.
 Set `ManagedPayments` to select Stripe as merchant of record. The Stripe account and product must be eligible.
 Creation does not automatically repeat after a failed response or connection loss.
-Repeat the call with the same input and `IdempotencyKey` within 24 hours to recover the original session.
+After a connection loss, repeat the call with the same input and `IdempotencyKey` within 24 hours to recover the original session.
+An HTTP 409 response means that another request with the same key can still be in progress. Wait, then repeat the call with the same key.
+Stripe stores an HTTP 500 response and replays it for the same key. Reconcile the original outcome in Stripe before you use a new key.
+See [Stripe server errors](https://docs.stripe.com/error-low-level#server-errors).
 
 Call `GetCheckoutSession` to read completion or expiration, and `ExpireCheckoutSession` to close an open session.
 Call `GetSubscription` for the current status.
 
-Call `GetLatestPaidInvoice` for payment evidence.
-It returns the billed price and period, settled payments, refunded amounts, and dispute statuses.
-Use the invoice line period for paid access. A subscription period can advance while its renewal remains unpaid.
-The client rejects incomplete evidence, evidence from another subscription, and an invoice marked paid outside Stripe.
+Call `GetLatestPaidInvoice` for payment evidence. Pass the time that the payment must cover, usually the current time.
+It selects the newest paid invoice with a subscription line whose service period includes that time.
+It skips an invoice that contains only one-off items, credits, or subscription lines for other periods.
+It returns `ErrStripeAPIPaidInvoiceNotFound` when no paid invoice covers that time.
+The result contains every billed line with its price and period, settled payments, refunded amounts, and dispute statuses.
+Use this invoice for paid access. A subscription period can advance while its renewal remains unpaid.
+The client rejects incomplete evidence, evidence from another subscription, and an invoice with any amount paid outside Stripe.
 A zero-amount invoice has no payments. The application decides whether a zero amount, refund, or dispute permits access.
 
 A restricted key needs write access to Checkout Sessions.
