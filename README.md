@@ -100,17 +100,30 @@ Package guides show focused test commands through the same Makefile.
 
 ## Release Lifecycle
 
-- `make release` runs local CI and prepares a module archive and descriptor under `.git/mprlab-release`.
-  It creates the local changelog commit and annotated SemVer tag.
-- `make publish` verifies and publishes the prepared commit, tag, manifest, and module assets to GitHub.
-- Open pull requests do not block publication. The prepared source, tag, artifacts, and clean checkout must still match.
-- `make deploy` requests the published version from the Go module proxy.
-  It verifies the origin commit and `go.mod` hash.
+Run `make deploy` from an up-to-date default branch to release the module.
+It runs these steps in order:
 
-Each consumer controls its dependency upgrades.
-Set `GO_MODULE_VERSION=vX.Y.Z` to select a published version that differs from the current `HEAD` tag.
+1. Run local CI and prepare a module archive and descriptor under `.git/mprlab-release`.
+   Create the local changelog commit and annotated SemVer tag.
+2. Verify and publish the prepared commit, tag, manifest, and module assets to GitHub.
+   Open pull requests do not block publication.
+3. Request the published version from the Go module proxy.
+   Verify the origin commit and `go.mod` hash.
+
+The default version change is a patch. Use `RELEASE_ARGS` to select a different version:
+
+```sh
+make deploy RELEASE_ARGS="--bump minor"
+make deploy RELEASE_ARGS="--version vX.Y.Z"
+```
+
+Add `--dry-run` to `RELEASE_ARGS` to report the plan without a release.
+If publication or the proxy request fails, run `make deploy` again from the same commit.
+It continues the prepared release without another CI run or version.
 Set `GO_MODULE_PROXY` to select a different proxy.
-Use `DEPLOY_ARGS=--dry-run` to verify publication without activation of the proxy cache.
+
+`make release` runs only step 1. `make publish` runs only step 2.
+Each consumer controls its dependency upgrades.
 
 ## License
 

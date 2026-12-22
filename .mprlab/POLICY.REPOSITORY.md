@@ -16,5 +16,5 @@ Apply this section to deployment or publication work for a browser frontend.
 
 ## Repository CI Requirements
 
-Implementation and shared-contract changes require final full CI. Use equivalent passing pull request CI for the same state or run the repository CI target locally.
+Full CI, such as `make ci`, runs only inside a `make deploy` or `make release` that the user authorizes, or when the user names it in the current request. Use focused checks for all other work.
 For read-only audits, use source inspection. For documentation-only changes, run the applicable document and repository checks. For changes confined to `.mprlab/`, run the Governor consistency check and `git diff --check`, and review changed prose.

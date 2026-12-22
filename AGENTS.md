@@ -40,10 +40,10 @@ All rules for validation, error handling, invariants, and “confident programmi
 
 ### Build & Test Commands
 
-- Use the repository `Makefile` for local automation. Invoke `make test`, `make lint`, `make ci`, or other documented targets instead of running ad-hoc tool commands.
+- Use the repository `Makefile` for local automation. Invoke `make test`, `make lint`, or other documented focused targets instead of running ad-hoc tool commands.
 - `make test` runs the canonical test suite for the active stack.
 - `make lint` enforces linting rules before code review.
-- `make ci` mirrors the GitHub Actions workflow. Use the final validation gate in `.mprlab/POLICY.md`, including equivalent pull-request CI.
+- `make ci` is the full CI gate. Run `make ci` only as the mandatory full CI authority in `.mprlab/POLICY.md` allows.
 
 ### Tooling Workflow (Tests, Lint, Format)
 
@@ -54,7 +54,7 @@ All rules for validation, error handling, invariants, and “confident programmi
 
 - Apply the [test pyramid](.mprlab/POLICY.md#test-pyramid).
 - Cover business behavior and measure coverage with fast, deterministic unit tests in the routine development and CI lane.
-- Select separate, one-off integration or end-to-end checks when the task needs evidence from real boundaries.
+- Write the integration tests that the [core policy](.mprlab/POLICY.md) requires. Select a separate end-to-end check when a critical user journey needs evidence.
 
 ## Tech Stack Guides
 

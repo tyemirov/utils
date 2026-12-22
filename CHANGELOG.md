@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Improvements
+- Changed `make deploy` to run the full release: CI, version tag, GitHub publication, and Go module proxy activation.
+- Added a Stripe subscription client for application-owned checkout and payment evidence.
 - Added strict local release, exact publication, and Go module proxy deployment targets.
 
 ## [v0.23.0] - 2026-12-10

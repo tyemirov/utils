@@ -411,6 +411,18 @@ func (client *stripeAPIClient) doFormRequest(
 	formValues url.Values,
 	responsePayload interface{},
 ) error {
+	return client.doFormRequestWithHeaders(ctx, method, path, formValues, nil, responsePayload)
+}
+
+// doFormRequestWithHeaders applies headers after the shared request headers.
+func (client *stripeAPIClient) doFormRequestWithHeaders(
+	ctx context.Context,
+	method string,
+	path string,
+	formValues url.Values,
+	headers map[string]string,
+	responsePayload interface{},
+) error {
 	if client == nil || client.httpClient == nil {
 		return ErrStripeAPIRequestFailed
 	}
@@ -454,6 +466,9 @@ func (client *stripeAPIClient) doFormRequest(
 			request.Header.Set(stripeHeaderUserAgent, stripeUserAgentPoodleScanner)
 			if !strings.EqualFold(method, http.MethodGet) {
 				request.Header.Set(stripeHeaderContentType, stripeContentTypeFormURLEncoded)
+			}
+			for headerName, headerValue := range headers {
+				request.Header.Set(headerName, headerValue)
 			}
 			return request, nil
 		},
@@ -503,7 +518,8 @@ func parseStripeAPIError(statusCode int, path string, body []byte) error {
 	if statusCode == http.StatusTooManyRequests {
 		return wrapStripeTransientError(errors.Join(requestErr, ErrStripeAPIRateLimited))
 	}
-	if statusCode >= http.StatusInternalServerError && statusCode < 600 {
+	// Stripe returns a conflict while another request holds the object or idempotency key.
+	if statusCode == http.StatusConflict || (statusCode >= http.StatusInternalServerError && statusCode < 600) {
 		return wrapStripeTransientError(requestErr)
 	}
 	if statusCode == http.StatusNotFound {
@@ -524,6 +540,9 @@ func resolveStripeAPIMissingResourceError(path string) error {
 	}
 	if strings.HasPrefix(path, "/v1/prices/") {
 		return ErrStripeAPIPriceNotFound
+	}
+	if strings.HasPrefix(path, stripeSubscriptionsEndpointPath+"/") {
+		return ErrStripeAPISubscriptionNotFound
 	}
 	return nil
 }

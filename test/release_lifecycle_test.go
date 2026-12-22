@@ -58,7 +58,7 @@ func TestReleaseLifecycleUsesRepositoryOwnedTooling(t *testing.T) {
 		"scripts/release/prepare_release.sh",
 		"scripts/release/prepare_go_module_artifact.sh",
 		"scripts/release/publish_release.sh",
-		"scripts/release/deploy_go_module_artifact.sh",
+		"scripts/release/deploy_release.sh",
 	} {
 		if !strings.Contains(outputText, script) {
 			t.Fatalf("dry-run output does not use %s:\n%s", script, outputText)
