@@ -7,6 +7,21 @@
 - Added a Stripe subscription client for application-owned checkout and payment evidence.
 - Added strict local release, exact publication, and Go module proxy deployment targets.
 
+## [v0.23.1] - 2026-12-22
+
+- Merge pull request #50 from tyemirov/gix/add-a-stripe-subscription-client
+- build(release): automate resumable end-to-end Go module releases
+- test(release): cover deployment, recovery, and preflight checks
+- docs: document the end-to-end make deploy release workflow
+- build(release): route the deploy target through deploy_release.sh
+- docs(changelog): note that make deploy runs the full release
+- docs(policy): allow full CI during user-authorized deployments
+- fix(billing)!: select paid Stripe invoices by service period
+- feat(billing): add Stripe client for application-owned subscriptions
+- docs(changelog): note the new Stripe subscription client
+- docs: clarify full CI and integration test requirements
+- docs(policy): require test coverage and user approval for full CI
+
 ## [v0.23.0] - 2026-12-10
 
 - docs(policy): add the database and release versioning requirements
