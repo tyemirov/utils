@@ -40,6 +40,7 @@ and a database connection come from application configuration.
 | Task | Entry point |
 | --- | --- |
 | Create and verify application-owned Paddle orders | `NewPaddleCommerceClient` |
+| Create and verify application-owned Stripe subscriptions | `NewStripeSubscriptionClient` |
 | Select a provider | `NewStripeProvider`, `NewPaddleProvider` |
 | Read subscription state and create checkout sessions | `Service` |
 | Verify and process provider events | `NewWebhookHandler`, `WebhookProcessor` |
@@ -94,6 +95,36 @@ See [Paddle adjustment lists](https://developer.paddle.com/api-reference/adjustm
 
 The [adjustment client tests](paddle_adjustments_integration_test.go) use real HTTP requests with controlled processor responses.
 They verify multiple pages, financial fields, transaction isolation, and incomplete-response rejection.
+
+## Application-Owned Stripe Subscriptions
+
+Use `NewStripeSubscriptionClient(environment, apiKey, baseURL, httpClient)` when the application owns checkout records and entitlement decisions.
+It needs no plan credits, customer email, webhook, or database.
+The environment is `sandbox` or `production`. The constructor rejects a key from the other environment.
+An empty `baseURL` selects the Stripe API. A nil HTTP client selects the shared direct transport.
+Each request pins `StripeSubscriptionAPIVersion`.
+
+Call `CreateCheckoutSession` to create a hosted checkout, then redirect the customer to its `URL`.
+The client sends the metadata to both the session and its subscription.
+Set `ManagedPayments` to select Stripe as merchant of record. The Stripe account and product must be eligible.
+Creation does not automatically repeat after a failed response or connection loss.
+Repeat the call with the same input and `IdempotencyKey` within 24 hours to recover the original session.
+
+Call `GetCheckoutSession` to read completion or expiration, and `ExpireCheckoutSession` to close an open session.
+Call `GetSubscription` for the current status.
+
+Call `GetLatestPaidInvoice` for payment evidence.
+It returns the billed price and period, settled payments, refunded amounts, and dispute statuses.
+Use the invoice line period for paid access. A subscription period can advance while its renewal remains unpaid.
+The client rejects incomplete evidence, evidence from another subscription, and an invoice marked paid outside Stripe.
+A zero-amount invoice has no payments. The application decides whether a zero amount, refund, or dispute permits access.
+
+A restricted key needs write access to Checkout Sessions.
+It needs read access to subscriptions, invoices, payment intents, charges, and disputes.
+
+The [subscription client tests](stripe_subscription_client_test.go) use a local HTTP server.
+They do not qualify a live Stripe account or the restricted key permissions.
+See [Managed Payments](https://docs.stripe.com/payments/managed-payments) and [paid invoice payments](https://docs.stripe.com/api/invoice-payment/object).
 
 ## Consumer Source Example
 
