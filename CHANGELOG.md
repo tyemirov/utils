@@ -8,6 +8,23 @@
 - Added a Stripe subscription client for application-owned checkout and payment evidence.
 - Added strict local release, exact publication, and Go module proxy deployment targets.
 
+## [v0.23.2] - 2026-12-24
+
+- Merge pull request #52 from tyemirov/maintenance/sync-governance
+- Merge remote-tracking branch 'origin/master' into maintenance/sync-governance
+- Merge pull request #51 from tyemirov/feature/paddle-subscription-client
+- test(text): cover more SanitizeToCamelCase edge cases
+- test: isolate make dry runs and remove math and text tests
+- test(math): cover more FormatNumber edge cases
+- ci: run Go tests on pushes to master
+- test: verify which Make targets run the integration suite
+- docs: clarify unit and integration test targets
+- build: keep make test unit-only and run integration tests in CI
+- docs(agents): clarify policy precedence and test scope
+- docs(policy): document FWD deployment and repository requirements
+- ci: run unit tests with make test
+- feat(billing): add a Paddle subscription client
+
 ## [v0.23.1] - 2026-12-22
 
 - Merge pull request #50 from tyemirov/gix/add-a-stripe-subscription-client
