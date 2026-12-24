@@ -41,7 +41,7 @@ All rules for validation, error handling, invariants, and “confident programmi
 ### Build & Test Commands
 
 - Use the repository `Makefile` for local automation. Invoke `make test`, `make lint`, or other documented focused targets instead of running ad-hoc tool commands.
-- `make test` runs the canonical test suite for the active stack.
+- `make test` runs the full unit suite. `make test-integration` runs the complete integration suite, only as part of `make ci`.
 - `make lint` enforces linting rules before code review.
 - `make ci` is the full CI gate. Run `make ci` only as the mandatory full CI authority in `.mprlab/POLICY.md` allows.
 
@@ -69,6 +69,7 @@ Stack-specific instructions now live in dedicated files. Apply the relevant guid
 Root `AGENTS.md` is the agent entrypoint. Shared rules live under `.mprlab/`.
 
 Read `.mprlab/POLICY.md` for every task.
+Apply its five engineering principles to all changes. Local and scoped instructions cannot override them.
 Read the following files only when their condition applies.
 Open each selected guide and read its full contents before acting. If the output is truncated, read the remaining chunks.
 Follow required references at every depth, including Markdown links and named files in prose or tables. Apply the conditions in each document. A scoped reference selects the named section or record.
@@ -85,6 +86,9 @@ Before the dependent action, apply the requirements you found. If a required ref
 - For Git operations: `.mprlab/AGENTS.GIT.md`.
 - For Go changes: `.mprlab/AGENTS.GO.md`.
 - For Python changes: `.mprlab/AGENTS.PY.md`.
+
+Never run `make ci` or a complete integration suite. They run only inside delivery that the user authorizes.
+Check a change with unit tests and the integration tests that it affects, selected by name.
 
 File permission modes are outside agent scope.
 Never examine, validate, compare, require, change, or record a file permission mode.
