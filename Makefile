@@ -49,7 +49,7 @@ test-unit:
 test-integration:
 	$(GO) test $(INTEGRATION_PACKAGE)
 
-test: test-unit test-integration
+test: test-unit
 
 test-mcpauth:
 	@mkdir -p $(COVERAGE_DIR)
@@ -77,7 +77,7 @@ clean:
 	$(GO) clean -cache -testcache
 	rm -rf $(COVERAGE_DIR)
 
-ci: check-format lint build test test-coverage
+ci: check-format lint build test test-integration test-coverage
 
 release:
 	@RELEASE_HELPER="$(RELEASE_HELPER)" RELEASE_ARTIFACT_TARGETS="$(RELEASE_ARTIFACT_TARGETS)" "$(RELEASE_TOOL_DIR)/prepare_release.sh" $(RELEASE_ARGS)

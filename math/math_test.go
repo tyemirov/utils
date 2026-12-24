@@ -3,6 +3,7 @@ package math
 import (
 	"errors"
 	"io"
+	"math"
 	"testing"
 )
 
@@ -52,6 +53,9 @@ func TestFormatNumber(t *testing.T) {
 		{"trailing zeros", f(1.50), "1.5"},
 		{"negative whole", f(-7), "-7"},
 		{"negative decimal", f(-0.123), "-0.123"},
+		{"negative zero", f(math.Copysign(0, -1)), "0"},
+		{"multiple decimal places", f(4.657), "4.657"},
+		{"large whole", f(123456789), "123456789"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

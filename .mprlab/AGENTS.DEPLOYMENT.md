@@ -9,18 +9,36 @@ Apply this section when the task changes or validates a selected application man
 
 - Keep the selected application manifest versionless.
 - Keep `owner`, `release`, and `lifecycle` as the required baseline fields.
-- Use the fixed manifest catalogs `artifacts`, `publications`, and `targets`.
-- Use the typed `resources` catalog for independently managed provider objects.
-- Keep resource definitions separate from their consumers and use typed references.
+- Place them under `mprlab_resources`. The optional `environment` section selects inputs.
+- Use the three catalogs `resources`, `artifacts`, and `targets`.
+- Declare provider objects in `resources`. Grant lookup, creation, membership changes and deletion separately.
+- Declare build inputs and outputs in `artifacts`. Verify exact `artifacts.imported_images[]` without a build or push. A reusable `artifacts.apple_cloud[]` profile alone schedules no work.
+- Declare each independently verifiable result under `targets`. A package, upload or immutable snapshot can finish at publication.
+- Bind consumers directly to their typed inputs. Preserve delivery bindings, public names and operation policy when sharing work.
+- Keep service graphs and service policy in the selected application manifest. Adapters can operate only on declared services.
+- Reject authored `publications`, `publication` references and root `build_profiles`.
 - Use explicit identity lists and ordered command lists.
 - Apply the current iOS baseline below before the manifest preservation rules.
 - Apply the approved source cutover before the manifest preservation rules.
+- Use FWD's offline converter on explicitly selected roots. Check the equivalence report and confirm that the selected runtime supports the new declarations before switching.
 - After the cutover, keep each accepted field name, type, requirement, and function.
 - A field added to an existing shape must be optional.
 - A field added to an existing shape must have one canonical default.
 - Normalize that default before manifest identity calculation.
 - Add a manifest declaration kind only with one closed shape.
 - Reject obsolete root collection shapes, unknown fields, and `schema_version`.
+
+### Delivery inputs and evidence
+
+Use a standalone target when delivery itself is the required result. For activation or tester access, specify the delivery in the consuming target.
+FWD derives preparation, publication and deployment from one graph. Verify each result independently, including those that share a provider write.
+
+- Give each target its own ID. Set an explicit `binding` in each nested `snapshot`, `bundle`, `assets` or `build`. Built GHCR images default to the registry resource ID. Other standalone deliveries default to the target ID.
+- Within one owner and release, share a delivery only when the binding, output, destination, distribution and effective policy agree. Reject conflicting claims before CI or provider effects.
+- Put delivery overrides in the delivery input's `operations[]`. Put activation or availability overrides on the outer target. A reference supplies no execution policy.
+- Use `targets.gateway_hosting.sites[].bundle` for a controlled website and `targets.jsdelivr.distributions[].assets` for a CDN distribution. Verify delivery before activation. Use `lifecycle.observations.http[]` for standalone URL checks.
+- For internal testing, specify the artifact ID, platform and destination in `targets.app_store_connect.testflight[].build` or `targets.google_play.testing[].build`. Reference compatible `resources.test_groups[]` in the target's `test_groups`.
+- Use `lifecycle.state: controller` for provider-only testing graphs and declare polling for `managed.resource`. During deployment, verify the group policy, exact build assignment and availability for every audience.
 
 ### Current iOS Baseline
 
@@ -54,51 +72,57 @@ Apply this section to deployment or publication work for a browser frontend.
 
 Apply this section when the repository uses the selected-manifest lifecycle or owns Gateway infrastructure operations.
 
-- Use the installed `mprlab-gateway` runtime for application and infrastructure operations.
+- Use the installed `fwd` runtime for application and infrastructure operations.
 - Use `make deploy` as the full application operator command.
-- Delegate it to Gateway v9 `deploy --app-root` for CI, preparation, publication, and deployment.
-- When optional `release` or `publish` targets exist, delegate each target to the Gateway command with the same name.
+- Delegate it to `fwd deploy --app-root` for full CI, preparation, publication, and deployment.
+- `make deploy` does not replace the pull-request unit-test workflow in `.mprlab/POLICY.md`. Keep that workflow in GitHub Actions.
+- When optional `release` or `publish` targets exist, delegate each target to the FWD command with the same name.
+- Check the selected version and platform with `fwd version --json`. Review the resolved plan with `fwd app-plan-release` from the application root. Governor checks structure. FWD validates the complete manifest and all three phase policies before effects.
+- Use a clean checkout synchronized with the remote default branch. Refresh remote version tags and reuse the tag for that source on retry. A subsequent commit requires the next version.
+- Use `release` to prepare outputs and `publish` to verify external deliveries. Disclose and preflight any submission that the build itself performs.
+- Use `deploy` to complete missing work and verify every selected result. With no deployment actions, an ordinary invocation finishes at verified publication and preserves runtime graphs without production inventory or state access.
+- Check the exact remote `mprlab-publication.json` before CI or assembly. Reuse verified work and observe uncertain provider effects before retrying. Reconcile drift and pending work even when versions match.
+- Use `fwd app-deploy-set` only for explicitly selected, published roots with gateway state. Run controller-owned graphs individually. A publication-only member cannot retire active runtime resources or pending cleanup.
+- Select local start and stop requirements through [Application Onboarding](AGENTS.PRODUCT.md#application-onboarding).
 - Keep `app-release`, `app-publish`, and `app-deploy` as internal manifest policy identifiers.
 - Pass the selected application Git root through `--app-root`.
-- Use `MPRLAB_GATEWAY_EXECUTABLE` for an explicit installed command.
+- Use `FWD_EXECUTABLE` for an explicit installed command.
 - Preserve application source validation, release policy, resource ownership, private inputs, and sealed receipts.
 - Keep each operation and its child calls on one captured runtime package and dependency environment.
-- Keep Gateway inventory and private config under `MPRLAB_GATEWAY_OPERATOR_ROOT`.
-- Use `$HOME/.config/mprlab-gateway` as the default operator root.
-- Select an explicit version with `mprlab-gateway install --version <version>` to change the active runtime.
-- Use Gateway source for repository CI, release preparation, and Gateway publication.
+- Keep Gateway inventory and private config under `FWD_OPERATOR_ROOT`.
+- Use `$HOME/.config/fwd` as the default operator root.
+- Select an explicit version with `fwd install --version <version> --repo-root <path>` to change the active runtime.
+- For FWD itself, use its source checkout for the `source-release`, `source-publish` and `source-deploy` commands. Its repository CI runs only inside those commands.
 - Keep installation, application operations, and operator-controlled production activation as separate gates.
 
 ## Manifest Environment Resolution
 
 Use this contract for Gateway lifecycle operations that use a selected manifest.
-Manifest processing is the only boundary that reads environment values for Gateway configuration.
 
-- Let manifest values include environment variable references.
-- Use the optional `environment.source` field for a relative or absolute environment file path specified in the manifest.
+- Require a literal relative or absolute `environment.source` path when the manifest contains a variable reference.
+  This includes public `${NAME}` references, private `variable` entries, and variable references in private `value` expressions.
+- A literal-only manifest can omit `environment.source`.
 - Use the selected consuming repository as the root for relative paths.
-- When the manifest has no `environment.source` field, use only process values.
-- Reject a selected file that is missing or that you cannot read, even when process values are available.
-- When the two sources have a value for a variable, use its process value.
-- Use only the path specified by `environment.source` for an environment file.
 - Do not use a default path or examine other paths for environment files.
-- Do not make an environment file necessary because of a resource kind or lifecycle phase.
-- Read environment values one time at the manifest boundary.
-- During manifest processing, change environment variable references to their values.
+- Reject a missing, unreadable, or invalid selected file even for a literal-only manifest.
+- Read the selected file once during manifest processing.
+- Resolve all variable references in the manifest from the selected file alone.
+  Process values cannot supply missing assignments or override file values.
+- Reject the manifest if a referenced variable has no assignment.
+  Report all missing variable names and their manifest locations together. Include the selected file path when present.
 - Validate the configuration before CI, builds, host contact, or provider effects.
-- For each missing necessary reference value, reject the manifest with its variable name and manifest location.
 - Keep private values out of error messages and public diagnostics.
 - Give the validated configuration to subsequent operations.
-- Do not read environment variables or environment files for configuration after manifest processing.
-- Do not change environment references to values in downstream Go, Python, Ansible, or shell code.
+- Use only the validated configuration in downstream Go, Python, Ansible, and shell operations.
+  Do not reread the file or resolve manifest references again.
 - Supply deployment, publication, and signing credentials from the validated configuration.
 - Keep private configuration values outside public artifacts, plans, receipts, state documents, and logs.
 - Keep each selected application's validated configuration separate.
 - Validate all selected manifests before application-set effects.
 - Use only the selected resources and their specified dependency tree for readiness checks.
 
-Environment files are optional inputs to manifest processing.
-They are not a separate deployment specification or a necessary credential store.
+The selected manifest owns the deployment specification. Its environment file supplies referenced values.
+Tool settings such as `PATH` and `FWD_OPERATOR_ROOT` remain separate from manifest variable resolution.
 Provider-native credential stores are provider inputs under their specified contracts.
 They cannot supply Gateway configuration that the selected manifest does not include.
 
@@ -120,7 +144,7 @@ The operator selected this contract on October 26, 2026.
 Apply this section when Gateway credentials are necessary.
 
 - Find credential references in the selected manifest and resolve them during manifest processing.
-- When a reference has no value, examine only the selected input sources.
+- Check missing assignments only in the file selected by `environment.source`.
 - Keep certificate and key artifact paths specified in the validated configuration.
 - Apply the general Credential Discovery gate in `POLICY.md` before reporting a credential blocker.
 

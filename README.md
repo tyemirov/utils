@@ -91,11 +91,10 @@ Run these targets from the repository root:
 ```sh
 make test
 make lint
-make ci
 ```
 
 The [Makefile](Makefile) defines format, lint, build, test, and coverage checks.
-`make ci` runs all these checks. `make lint` needs `staticcheck` and `ineffassign`.
+`make test` runs the unit suite. `make deploy` runs `make ci`, which adds the integration suite and all other checks. `make lint` needs `staticcheck` and `ineffassign`.
 Package guides show focused test commands through the same Makefile.
 
 ## Release Lifecycle

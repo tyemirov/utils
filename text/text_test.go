@@ -40,6 +40,13 @@ func TestSanitizeToCamelCase(t *testing.T) {
 		{"only special chars", "---!!!", ""},
 		{"apostrophe only word", "hello '", "hello"},
 		{"numbers in between", "hello123world", "helloWorld"},
+		{"capitalized word with apostrophe", "Title's length", "titlesLength"},
+		{"several uppercase letters", "alreadyCamelCase", "alreadyCamelcase"},
+		{"mixed uppercase run", "MixedUPPERandlower", "mixedUpperandlower"},
+		{"leading numbers", "123 numbers and text", "numbersAndtext"},
+		{"leading spaces", "   leading spaces", "leadingSpaces"},
+		{"trailing spaces", "trailing spaces   ", "trailingSpaces"},
+		{"trailing numbers and symbols", "nonAlpha-123!@#", "nonAlpha"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -2,6 +2,7 @@ name: Go Tests
 
 on:
   pull_request:
+  push:
     branches: [ master ]
 
 jobs:
@@ -25,5 +26,5 @@ jobs:
         run: |
           staticcheck ./...
           ineffassign ./...
-      - name: Run tests
-        run: go test ./...
+      - name: Run unit tests
+        run: make test

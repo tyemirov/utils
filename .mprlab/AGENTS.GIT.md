@@ -25,6 +25,7 @@ Git and GitHub workflow guidance for this repository. Use this guide whenever br
 - Create each pull request as ready for review. Never create a draft pull request.
 
 - Open pull requests after the applicable focused local checks pass. If a push or pull request starts full CI automatically, continue and report that workflow as a governance defect. Honor a user instruction to skip CI before you take an action that starts it.
+- The pull-request unit-test workflow in `.mprlab/POLICY.md` runs `make test` for each pull request. It is routine unit validation, not full CI. Keep it, and do not delay pushes or pull requests for it.
 - Use passing relevant tests as validation, whether they ran locally or in the pull request.
 - Reuse passing results while the tested state remains unchanged.
 - A pull request description must summarize changed behavior and completed validation.
