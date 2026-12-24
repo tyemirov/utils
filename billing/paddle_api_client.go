@@ -27,6 +27,8 @@ const (
 	paddleContentTypeApplicationJSON = "application/json"
 	paddleAPIVersion                 = "1"
 	paddleUserAgentPoodleScanner     = "PoodleScanner/1.0 (+https://poodlescanner.com)"
+	paddleTransactionsEndpointPath   = "/transactions"
+	paddleCollectionModeAutomatic    = "automatic"
 
 	paddleAPIErrorCodeTransactionDefaultCheckoutURLNotSet = "transaction_default_checkout_url_not_set"
 	paddleAPIErrorCodeNotFound                            = "not_found"
@@ -59,6 +61,7 @@ var (
 type paddleAPIClient struct {
 	baseURL    string
 	apiKey     string
+	userAgent  string
 	httpClient *http.Client
 }
 
@@ -113,7 +116,7 @@ type paddleGetCustomerResponse struct {
 type paddleCreateTransactionRequest struct {
 	Items          []paddleCreateTransactionItem `json:"items"`
 	CollectionMode string                        `json:"collection_mode"`
-	CustomerID     string                        `json:"customer_id"`
+	CustomerID     string                        `json:"customer_id,omitempty"`
 	CustomData     map[string]string             `json:"custom_data,omitempty"`
 	Checkout       *PaddleTransactionCheckout    `json:"checkout,omitempty"`
 }
@@ -197,6 +200,7 @@ func newPaddleAPIClient(
 	return &paddleAPIClient{
 		baseURL:    parsedBaseURL.String(),
 		apiKey:     normalizedAPIKey,
+		userAgent:  paddleUserAgentPoodleScanner,
 		httpClient: resolvedHTTPClient,
 	}, nil
 }
@@ -254,19 +258,18 @@ func (client *paddleAPIClient) CreateTransaction(ctx context.Context, input padd
 				Quantity: 1,
 			},
 		},
-		CollectionMode: "automatic",
+		CollectionMode: paddleCollectionModeAutomatic,
 		CustomerID:     strings.TrimSpace(input.CustomerID),
 		CustomData:     input.Metadata,
 	}
 	if input.CheckoutURL != "" {
-		checkoutURL, err := url.Parse(input.CheckoutURL)
-		if err != nil || checkoutURL.Scheme != "https" || checkoutURL.Hostname() == "" || checkoutURL.User != nil || strings.Contains(input.CheckoutURL, "#") {
+		if !isPaddleCheckoutURL(input.CheckoutURL) {
 			return "", fmt.Errorf("create Paddle transaction: %w", ErrPaddleAPICheckoutURLInvalid)
 		}
 		requestPayload.Checkout = &PaddleTransactionCheckout{URL: input.CheckoutURL}
 	}
 	responsePayload := paddleCreateTransactionResponse{}
-	if err := client.doJSONRequest(ctx, http.MethodPost, "/transactions", requestPayload, &responsePayload); err != nil {
+	if err := client.doJSONRequest(ctx, http.MethodPost, paddleTransactionsEndpointPath, requestPayload, &responsePayload); err != nil {
 		return "", err
 	}
 	transactionID := strings.TrimSpace(responsePayload.Data.ID)
@@ -274,6 +277,12 @@ func (client *paddleAPIClient) CreateTransaction(ctx context.Context, input padd
 		return "", ErrPaddleAPITransactionNotFound
 	}
 	return transactionID, nil
+}
+
+// isPaddleCheckoutURL accepts an HTTPS page that can receive the transaction query.
+func isPaddleCheckoutURL(rawCheckoutURL string) bool {
+	checkoutURL, err := url.Parse(rawCheckoutURL)
+	return err == nil && checkoutURL.Scheme == "https" && checkoutURL.Hostname() != "" && checkoutURL.User == nil && !strings.Contains(rawCheckoutURL, "#")
 }
 
 func (client *paddleAPIClient) ListCustomerTransactions(
@@ -562,7 +571,7 @@ func (client *paddleAPIClient) doJSONRequest(
 			request.Header.Set(paddleHeaderAuthorization, "Bearer "+client.apiKey)
 			request.Header.Set(paddleHeaderAccept, paddleContentTypeApplicationJSON)
 			request.Header.Set(paddleHeaderAPIVersion, paddleAPIVersion)
-			request.Header.Set(paddleHeaderUserAgent, paddleUserAgentPoodleScanner)
+			request.Header.Set(paddleHeaderUserAgent, client.userAgent)
 			if requestPayload != nil {
 				request.Header.Set(paddleHeaderContentType, paddleContentTypeApplicationJSON)
 			}

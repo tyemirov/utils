@@ -41,6 +41,7 @@ and a database connection come from application configuration.
 | --- | --- |
 | Create and verify application-owned Paddle orders | `NewPaddleCommerceClient` |
 | Create and verify application-owned Stripe subscriptions | `NewStripeSubscriptionClient` |
+| Create and verify application-owned Paddle subscriptions | `NewPaddleSubscriptionClient` |
 | Select a provider | `NewStripeProvider`, `NewPaddleProvider` |
 | Read subscription state and create checkout sessions | `Service` |
 | Verify and process provider events | `NewWebhookHandler`, `WebhookProcessor` |
@@ -95,6 +96,33 @@ See [Paddle adjustment lists](https://developer.paddle.com/api-reference/adjustm
 
 The [adjustment client tests](paddle_adjustments_integration_test.go) use real HTTP requests with controlled processor responses.
 They verify multiple pages, financial fields, transaction isolation, and incomplete-response rejection.
+
+## Application-Owned Paddle Subscriptions
+
+Use `NewPaddleSubscriptionClient(environment, apiKey, baseURL, httpClient)` when the application owns checkout records and entitlement decisions.
+It needs no plan credits, customer email, webhook, or database.
+The environment is `sandbox` or `production`. The constructor rejects a key whose prefix identifies the other environment.
+Paddle keys created before May 6, 2025 have no prefix, so the constructor cannot check them.
+
+Call `CreateCheckout` with a price and the page that opens Paddle.js. Paddle must approve the page domain for live use.
+Paddle collects the customer details at checkout. The returned `CheckoutURL` contains the transaction ID.
+Paddle has no idempotency key, and the client does not repeat a failed creation.
+A lost response can leave an unpaid transaction that no customer received.
+
+Call `GetTransaction` to read checkout state, and `GetSubscription` for the current subscription status.
+
+Call `GetLatestPaidTransaction` for payment evidence. Pass the time that the payment must cover, usually the current time.
+It selects the newest completed transaction whose billing period includes that time, and it reads every adjustment.
+It skips the zero-amount transaction that Paddle creates when a customer changes the payment method.
+It returns `ErrPaddleAPIPaidTransactionNotFound` when no completed transaction covers that time.
+The client rejects evidence from another subscription and a transaction whose captured payments do not cover its total.
+The application decides whether a zero amount, refund, credit, or chargeback permits access.
+
+The API key needs write access to transactions. It needs read access to transactions, subscriptions, and adjustments.
+
+The [Paddle subscription client tests](paddle_subscription_client_test.go) use a local HTTP server.
+They do not qualify a live Paddle account or the API key permissions.
+See [Paddle transactions](https://developer.paddle.com/api-reference/transactions/list-transactions/).
 
 ## Application-Owned Stripe Subscriptions
 
