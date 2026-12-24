@@ -126,6 +126,7 @@ func TestPaddleAPIClientSendsUserAgentHeader(t *testing.T) {
 	defer server.Close()
 
 	apiClient := &paddleAPIClient{
+		userAgent:  paddleUserAgentPoodleScanner,
 		baseURL:    server.URL,
 		apiKey:     "pdl_sdbx_apikey_example",
 		httpClient: server.Client(),
